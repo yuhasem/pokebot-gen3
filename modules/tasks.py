@@ -21,6 +21,9 @@ class Task:
     def __ne__(self, other):
         return other._data != self._data if isinstance(other, Task) else NotImplemented
 
+    def __repr__(self):
+        return f"{self.symbol} [{self.priority}]: {self.data}"
+
     @property
     def function_pointer(self) -> int:
         return unpack_uint32(self._data[:4]) - 1
