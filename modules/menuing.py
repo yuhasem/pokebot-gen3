@@ -116,12 +116,6 @@ def scroll_to_item_in_bag(item: Item) -> Generator:
     if slot_index is None:
         raise RuntimeError(f"Could not find any {item.name}")
     yield from scroll_to_item_slot(item.pocket, slot_index)
-    # The game reoders items to be in numeric order of TMs/HMs and berries, but only after opening the bag.  This is a
-    # quick fix to make it reclaculate the scroll after the bag has definitely been opened.
-    new_slot_index = get_item_bag().first_slot_index_for(item)
-    print(f'new slot index {new_slot_index}')
-    if new_slot_index != slot_index:
-        yield from scroll_to_item_slot(item.pocket, new_slot_index)
 
 
 
