@@ -193,7 +193,7 @@ def teach_hm_or_tm(hm_or_tm: Item, party_index: int, move_index_to_replace: int 
                 raise BotModeError(
                     f"{target.name} cannot forget move #{move_index_to_replace} ({learned_move.move.name}) because it is an HM move."
                 )
-        elif learned_move.move.index == hm_or_tm.tm_hm_move_id:
+        elif learned_move is not None and learned_move.move.index == hm_or_tm.tm_hm_move_id:
             raise BotModeError(f"{target.name} cannot learn move {learned_move.move.name} because it already knows it.")
 
     target_move: LearnedMove | None = target.moves[move_index_to_replace]

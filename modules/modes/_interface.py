@@ -215,6 +215,10 @@ class BotModeError(Exception):
     pass
 
 
+class BotModeComplete(Exception):
+    pass
+
+
 @dataclass
 class FrameInfo:
     frame_count: int

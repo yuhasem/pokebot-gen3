@@ -9,7 +9,7 @@ from modules.modes import BattleAction
 from modules.player import get_player_avatar
 from modules.pokemon import get_opponent, StatusCondition, StatsValues, Pokemon
 from modules.pokemon_party import get_party
-from ._interface import BotMode, BotModeError
+from ._interface import BotMode, BotModeError, BotModeComplete
 from .util import navigate_to, heal_in_pokemon_center, spin
 from .util.map import map_has_pokemon_center_nearby, find_closest_pokemon_center
 from ..battle_state import BattleOutcome
@@ -45,7 +45,7 @@ def _current_encounter_table_helps_with_target(pokemon: Pokemon, target_evs: Sta
 
 def _assert_that_running_makes_sense(pokemon: Pokemon, target_evs: StatsValues) -> None:
     if _is_target_reached(pokemon, target_evs):
-        raise BotModeError("The target EVs have been reached.")
+        raise BotModeComplete("The target EVs have been reached.")
 
     if not _current_encounter_table_helps_with_target(pokemon, target_evs):
         raise BotModeError(
@@ -95,15 +95,41 @@ class EVTrainMode(BotMode):
 
         return current_location.has_encounters and map_has_pokemon_center_nearby(current_location.map_group_and_number)
 
+    @classmethod
+    def headless_instance(cls, ev_targets: StatsValues, custom_strategy: BattleStrategy | None = None) -> "EVTrainMode":
+        """
+        Creates an EVTrainMode that can be run from within another bot mode.
+
+        Parameters
+        ----------
+        ev_targets : StatsValues
+            The targets EVs to attain.
+        custom_strategy : BattleStrategy
+            Optional.  A battle strategy that can be used to define when evolution and move learns take place.  It is
+            recommended to extend NoRotateLeadDefaultBattleStrategy.
+
+        Returns
+        -------
+        "EVTrainMode"
+            The BotMode which can be ran.
+
+        """
+        mode = EVTrainMode()
+        mode._ev_targets = ev_targets
+        mode._strategy = custom_strategy
+        return mode
+
     def __init__(self):
         super().__init__()
         self._leave_pokemon_center = False
         self._go_healing = True
         self._level_balance = False
         self._ev_targets: StatsValues | None = None
+        self._strategy: BattleStrategy | None = None
 
     def on_battle_started(self, encounter: EncounterInfo | None) -> BattleAction | BattleStrategy | None:
         action = handle_encounter(encounter, enable_auto_battle=True)
+        print(f'got action {action} from ev train mode')
         lead_pokemon = get_party()[0]
         # EV yield doubled with Macho Brace and Pokerus (this effect stacks)
         ev_multiplier = 1
@@ -117,9 +143,10 @@ class EVTrainMode(BotMode):
             get_opponent().species.ev_yield[stat] * ev_multiplier + lead_pokemon.evs[stat] <= self._ev_targets[stat]
             for stat in _list_of_stats
         )
+        print(f'good_yield? {good_yield}')
         # Fights if evs are desired and oppenent is not shiny meets a custom catch filter
         if good_yield and action is BattleAction.Fight:
-            return NoRotateLeadDefaultBattleStrategy()
+            return (self._strategy if self._strategy is not None else NoRotateLeadDefaultBattleStrategy())
         elif action is BattleAction.Fight:
             return BattleAction.RunAway
         else:
@@ -162,7 +189,9 @@ class EVTrainMode(BotMode):
 
         # Opens EV target selection GUI
         target_pokemon = get_party()[0]
-        self._ev_targets = ask_for_ev_targets(target_pokemon)
+        # Allow pre-initalized ev targets
+        if self._ev_targets is None:
+            self._ev_targets = ask_for_ev_targets(target_pokemon)
         if self._ev_targets is None:
             # If the user just closed the window without answering
             context.set_manual_mode()

@@ -112,7 +112,6 @@ def scroll_to_item_in_bag(item: Item) -> Generator:
     yield from open_item_pocket(item.pocket)
 
     slot_index = get_item_bag().first_slot_index_for(item)
-    print(f'to slot_index {slot_index}')
     if slot_index is None:
         raise RuntimeError(f"Could not find any {item.name}")
     yield from scroll_to_item_slot(item.pocket, slot_index)

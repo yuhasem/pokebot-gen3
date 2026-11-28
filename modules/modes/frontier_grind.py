@@ -4,24 +4,53 @@ from modules.context import context
 from modules.items import get_item_bag, get_item_by_name
 from modules.map_data import MapRSE
 from modules.memory import GameState, get_game_state
+from modules.modes import BattleAction
 from modules.region_map import FlyDestinationRSE
 from modules.player import get_player, get_player_avatar, get_player_location
-from modules.pokemon import Pokemon
+from modules.pokemon import Pokemon, StatsValues, Move
 from modules.pokemon_party import Party, get_party
 from modules.pokemon_storage import get_pokemon_storage, PokemonStorage
 from modules.pokemon_storage_navigaton import PCMainMenuNavigator, BoxNavigator
 from modules.tasks import task_is_active, get_tasks, get_global_script_context
-from ._interface import BotMode, BotModeError
+from ._interface import BotMode, BotModeError, BotModeComplete
+from .ev_train import EVTrainMode, NoRotateLeadDefaultBattleStrategy
 from .util import navigate_to, ensure_facing_direction
 from .util.higher_level_actions import fly_to, change_lead_party_pokemon, buy_in_shop, talk_to_npc
-from .util.items import teach_hm_or_tm
+from .util.items import teach_hm_or_tm, apply_rare_candy
 from .util.pc_interaction import interact_with_pc, PCAction
 from .util.sleep import wait_for_n_frames
 from .util.tasks_scripts import wait_until_task_is_not_active, wait_for_task_to_start_and_finish
+from ..battle_state import BattleOutcome
+from ..battle_strategies import BattleStrategy
+from ..encounter import EncounterInfo
 
 LOTAD = Pokemon(b'\xBF\xFF\x37\x17\x23\x6A\xAC\x82\xC6\xC9\xCE\xBB\xBE\xFF\x00\x03\xE0\x13\x02\x02\xBC\xC9\xCE\xFF\xFF\xFF\xFF\x00\x8D\x9F\x00\x00\x9C\x84\x1F\xB4\x88\xC3\x67\x30\x9C\x95\x9B\x95\x9C\x95\x9B\x95\x9C\x95\x9B\x95\x9C\x95\x9B\x95\xAA\x94\xB6\x95\x9C\x95\x9B\x95\x93\xBD\x9B\x95\xBB\x94\x9B\x95\xFC\x95\x9B\x95\x9C\xD3\x9B\x95\x00\x00\x00\x00\x04\xFF\x12\x00\x12\x00\x08\x00\x08\x00\x08\x00\x09\x00\x08\x00')
 DODUO = Pokemon(b'\x79\x1E\xF1\xF6\x23\x6A\xAC\x82\xBE\xC9\xBE\xCF\xC9\xFF\x00\x00\x00\x00\x02\x02\xBC\xC9\xCE\xFF\xFF\xFF\xFF\x00\x00\xA6\x00\x00\x5A\x74\x5D\x74\x5A\x74\x5D\x74\x5A\x74\x5D\x74\x5A\x4D\xC6\x55\x16\x9B\xE0\xEA\x5A\x74\x5D\x74\xBE\x74\x42\x74\xFB\x74\x3E\x74\x4E\x60\x57\x60\x0E\x74\x5D\x74\xB9\x38\x5D\x74\x5A\x32\x5D\x74\x00\x00\x00\x00\x1B\xFF\x3B\x00\x3B\x00\x39\x00\x24\x00\x39\x00\x17\x00\x1B\x00')
 DUSKULL = Pokemon(b'\x19\xFC\x91\x14\x23\x6A\xAC\x82\xBE\xCF\xCD\xC5\xCF\xC6\xC6\xFF\x50\x45\x02\x02\xBC\xC9\xCE\xFF\xFF\xFF\xFF\x00\xB7\xCE\x00\x00\x53\x97\x3D\x96\x5A\xC2\x3D\x96\x3A\xB5\x3D\x96\xFB\x96\x0B\x97\x57\x96\xD9\x96\x12\x99\x37\x82\x3A\xD7\xA3\xB7\x47\x39\x64\x8B\x3A\x96\x3D\x96\x3A\x96\x3D\x96\x3A\x96\x3D\x96\x3A\x96\x3D\x96\x00\x00\x00\x00\x1E\xFF\x3C\x00\x3C\x00\x28\x00\x3E\x00\x16\x00\x1D\x00\x3F\x00')
+
+LOTAD_GOAL_SET = ['Rain Dance', 'Surf', 'Giga Drain', 'Ice Beam']
+DODUO_GOAL_SET = ['Drill Peck', 'Return', 'Steel Wing', 'Hyper Beam']
+DUSKULL_GOAL_SET = ['Toxic', 'Will-o-wisp', 'Shadow Ball', 'Rest']
+
+
+def _get_move_index_to_replace(pk: Pokemon, keep: list[str]):
+    for i in range(len(pk.moves)):
+        if not pk.moves[i] or pk.moves[i].move.name not in keep:
+            return i
+    raise BotModeError('{pk.name} does not have empty space for a new move')
+
+
+class LotadBattleStrategy(NoRotateLeadDefaultBattleStrategy):
+
+    def should_allow_evolution(self, pokemon: Pokemon, party_index: int) -> bool:
+        if pokemon.level > 31:
+            return True
+        return False
+
+    def which_move_should_be_replaced(self, pokemon: Pokemon, new_move: Move) -> int:
+        if new_move.name not in LOTAD_GOAL_SET:
+            return 4
+        return _get_move_index_to_replace(pokemon, LOTAD_GOAL_SET)
 
 
 def _ensure_lead_is_highest_level() -> Generator:
@@ -53,7 +82,22 @@ class FrontierGrind(BotMode):
         return True
 
     def __init__(self):
-        pass
+        self._sub_mode: BotMode = None
+
+    def on_battle_started(self, encounter: EncounterInfo | None) -> BattleAction | BattleStrategy | None:
+        if self._sub_mode is None:
+            return None
+        return self._sub_mode.on_battle_started(encounter)
+
+    def on_battle_ended(self, outcome: BattleOutcome) -> None:
+        if self._sub_mode is None:
+            return None
+        return self._sub_mode.on_battle_ended(outcome)
+
+    def on_whiteout(self) -> bool:
+        if self._sub_mode is None:
+            return False
+        return self._sub_mode.on_whiteout()
 
     def run(self) -> Generator:
         # Step 1: Getting the band back together.
@@ -68,23 +112,6 @@ class FrontierGrind(BotMode):
                 if p.personality_value == pk.personality_value:
                     return i
             raise BotModeError('{pk.name} not in party')
-
-        def _get_move_index_to_replace(pk: Pokemon, keep: list[str]):
-            for i in range(len(pk.moves)):
-                if not pk.moves[i] or pk.moves[i].move.name not in keep:
-                    return i
-            raise BotModeError('{pk.name} does not have empty space for a new move')
-
-        def _ensure_lead_is_highest_level(party: Party) -> Generator:
-            highest_at = 0
-            highest_level = 0
-            for i in range(len(party)):
-                if party[i].level > highest_level:
-                    highest_at = i
-                    highest_level = party[i].level
-            if i == 0:
-                return
-            yield from change_lead_party_pokemon(highest_at)
 
         # Step 2: Train Lotad.
         goal_set = ['Rain Dance', 'Surf', 'Giga Drain', 'Ice Beam']
@@ -124,10 +151,21 @@ class FrontierGrind(BotMode):
             print('moving to training area')
             yield from fly_to(FlyDestinationRSE.MauvilleCity)
         yield from navigate_to(MapRSE.ROUTE117, (32,15))
-        yield from change_lead_party_pokemon(_get_party_index_of(LOTAD))
+        idx = _get_party_index_of(LOTAD)
+        if idx != 0:
+            yield from change_lead_party_pokemon(idx)
         # Candy Lotad to 20, so that it can reasonably deal with wilds.
+        yield from apply_rare_candy(get_party()[0], 20 - get_party()[0].level, LotadBattleStrategy())
+
         # Setup an EvTrain mode, and yield from it.
-        # TODO
+        # TODO: Gate on EVs already being attained?
+        self._sub_mode = EVTrainMode.headless_instance(StatsValues.from_dict({'hp': 4, 'speed': 252, 'special_attack': 252}), LotadBattleStrategy())
+
+        try:
+            yield from self._sub_mode.run()
+        except BotModeComplete:
+            # BotModeError we let through, but this says that we're done and can move onto the next thing.
+            pass
         # Is there a way to setup a list of moves that it should learn?  Interested in Rain Dance (lotad 31) and maybe Hydro Pump (lombre 49).
 
         # Step 3: EV Train Lotad and Doduo together.
